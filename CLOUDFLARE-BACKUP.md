@@ -1,17 +1,18 @@
-# Cloudflare production backup (2026-10-24)
+# Wordbook Cloudflare backup history — archived
 
-This public repository is a **backup**, not a live deployment source. The official Wordbook website runs on Cloudflare Pages project `tvocab`; personal vocabulary data and authentication belong in Supabase, not GitHub.
+> **Historical record only.** As of 2026-12-20, the authoritative Wordbook frontend source is GitHub `mimikux/wordbook` `main`, with **GitHub Actions + Wrangler** publishing to the unchanged Cloudflare Pages `tvocab` project.
 
-- Verified production Cloudflare deployment: `fbf8ffa3-eeca-4dc5-b422-ae0a8b0cece4` (2026-10-21).
-- All 15 deployed assets have been accounted for. Effective HTML/CSS/JavaScript files were synchronized to GitHub `main`; previously existing binary icons and MP3 were hash-matched to deployed assets and retained unchanged.
-- Newly deployed `sync-policy.js` is included.
-- Pre-synchronization GitHub state was preserved in `backup/pre-cloudflare-sync-20261024`.
-- Other historical source, documents and Supabase source folders in GitHub were left intact.
+**For all current and future changes, read [DEPLOYMENT.md](DEPLOYMENT.md).** Do not follow this document's old Cloudflare-first / GitHub-backup update process or use Supabase as a frontend release relay.
 
-## Future maintenance
-1. Update and verify the Cloudflare production website first via ChatGPT Cloudflare MCP.
-2. Read the resulting production deployment and deployed assets; confirm every file and hash.
-3. Synchronize the GitHub backup, recording the corresponding Cloudflare deployment ID. Never publish GitHub's older assets over the newer Cloudflare site.
-4. Exclude secrets, database dumps and private user data from this public repository.
+## Original 2026-10-24 backup
+- At that time GitHub was a backup, not a live deployment source.
+- Historical Cloudflare deployment: `fbf8ffa3-eeca-4dc5-b422-ae0a8b0cece4` (2026-10-21).
+- Fifteen deployed assets were synchronized to the then-current GitHub `main` snapshot.
+- Pre-synchronization history is preserved in `backup/pre-cloudflare-sync-20261024`.
 
-This is a source snapshot. Full disaster recovery also depends on Supabase backend/configuration and verified database backups.
+## 2026-12-20 successful migration
+- The **newer current production assets**, including the latest global search and safe synchronization fixes, were fetched and fully checked by GitHub Actions before updating the repository. Historical GitHub files did not overwrite the live website.
+- Migration preview and production release succeeded on the existing `tvocab` project with 15/15 asset byte verification.
+- Verified production workflow run: https://github.com/mimikux/wordbook/actions/runs/50619274305
+- New authoritative deployment instructions: [DEPLOYMENT.md](DEPLOYMENT.md).
+- Personal vocabulary, authentication, database, backups and per-user IndexedDB data remain in Supabase and users' browsers, **not** in the public GitHub source.
