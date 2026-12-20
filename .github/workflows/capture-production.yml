@@ -1,0 +1,49 @@
+name: Wordbook - Capture Live Production (Migration Only)
+
+on:
+  push:
+    branches: [migration-github-actions-20261220]
+    paths:
+      - '.github/workflows/capture-production.yml'
+      - 'scripts/capture-production.py'
+      - 'scripts/validate-wordbook.py'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: wordbook-capture-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  capture:
+    if: github.ref == 'refs/heads/migration-github-actions-20261220'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Download the current public Production bytes (not GitHub backup)
+        run: python3 scripts/capture-production.py --destination .
+      - name: Compare captured public files with current Production
+        run: |
+          mkdir -p /tmp/wordbook-live-assets
+          for f in index.html app.js styles.css cloud.js sync-policy.js site-config.js catalog.js audio-pack.js sw.js manifest.webmanifest robots.txt voice-test.html icons/icon-192.png icons/icon-512.png assets/voice-test.mp3; do
+            mkdir -p "/tmp/wordbook-live-assets/$(dirname "$f")"
+            cp "$f" "/tmp/wordbook-live-assets/$f"
+          done
+          python3 scripts/validate-wordbook.py /tmp/wordbook-live-assets https://tvocab.pages.dev/
+      - name: Commit only verified Production assets to migration branch
+        run: |
+          git add -- index.html app.js styles.css cloud.js sync-policy.js site-config.js catalog.js audio-pack.js sw.js manifest.webmanifest robots.txt voice-test.html icons/icon-192.png icons/icon-512.png assets/voice-test.mp3
+          if git diff --cached --quiet; then
+            echo "No public asset changes; already captured."
+          else
+            git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m 'Snapshot current tvocab production assets for GitHub Actions migration'
+            git push origin HEAD:refs/heads/migration-github-actions-20261220
+          fi
