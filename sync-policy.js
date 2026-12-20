@@ -23,7 +23,14 @@
       createdAt:String(w.createdAt||''),updatedAt:String(w.updatedAt||'')
     };
   }
-  const sameWord=(a,b)=>same(comparableWord(a),comparableWord(b));
+  // Treat equivalent UTC timestamps as the same instant (Z and +00:00).
+  const timeKey=x=>{const value=String(x||'');const n=Date.parse(value);return value&&Number.isFinite(n)?new Date(n).toISOString():value;};
+  function comparableWordForSync(w){
+    const a=comparableWord(w);
+    if(!a)return null;
+    return {...a,createdAt:timeKey(a.createdAt),updatedAt:timeKey(a.updatedAt)};
+  }
+  const sameWord=(a,b)=>same(comparableWordForSync(a),comparableWordForSync(b));
   const mapWords=s=>new Map((s?.words||[]).map(w=>[String(w.id),w]));
   function wordChanges(base,newer){
     const old=mapWords(base),now=mapWords(newer),upserts=[],deletes=[];
@@ -31,7 +38,7 @@
     for(const [id] of old)if(!now.has(id))deletes.push(id);
     return {upserts,deletes};
   }
-  const KEYS=['tags','tagOrders','translatorUrl'];
+  const KEYS=['tags','tagOrders','translatorUrl','roots'];
   function settingsChanges(base,local){
     const a=base?.settings||{},b=local?.settings||{};
     const keys=new Set([...Object.keys(a),...Object.keys(b)]);

@@ -160,3 +160,67 @@
   .search-result-wrap .word-row{padding-right:71px}
   .search-result-goto{min-width:59px;padding:4px}
 }
+
+/* v3.12: Root dictionary groups (not tags and not Word Families). */
+.root-create-btn{width:100%;margin:0 0 5px}
+.root-manage-row{padding:13px 0;border-bottom:1px solid #e6e9df;display:flex;align-items:center;gap:10px;justify-content:space-between}
+.root-manage-text{display:flex;flex-direction:column;min-width:0;flex:1;gap:3px}
+.root-manage-text b{font:19px Georgia,serif;color:#526d4b}
+.root-manage-text small{font-size:11px;color:#899485;line-height:1.5;overflow-wrap:anywhere}
+.root-manage-actions{display:flex;flex:none;gap:3px}
+.root-manage-actions button{border:1px solid #dde5d7;background:#eef3e9;color:#5c7555;border-radius:8px;font-size:11px;padding:8px 6px}
+.root-manage-actions .root-danger{color:#a96658;background:#fbf3ef;border-color:#eee2d9}
+.root-detail-head{padding:17px;background:#f1f4ea;border-radius:12px}
+.root-detail-kicker{font:10px Georgia,serif;letter-spacing:2px;color:#99a48e}
+.root-detail-head h3{font:30px Georgia,serif;color:#536c4c;margin:4px 0 7px}
+.root-detail-head strong{font-size:14px;color:#405a3d;font-weight:500}
+.root-detail-head p{font-size:12px;color:#7a8777;margin:5px 0 9px;line-height:1.6;white-space:pre-wrap;overflow-wrap:anywhere}
+.root-word,.root-search-item{display:flex;align-items:center;gap:12px;justify-content:space-between;width:100%;border:1px solid #e1e7dc;background:#fafbf6;border-radius:9px;padding:11px 12px;margin:5px 0;text-align:left;color:#5f7958}
+.root-word span:first-child,.root-search-item span:first-child{display:flex;flex-direction:column;min-width:0;gap:3px}
+.root-word b,.root-search-item b{font-weight:500;color:#364533;font-size:13px}
+.root-word small,.root-search-item small{color:#879483;font-size:11px}
+.root-selected-row{display:flex;gap:12px;align-items:center;justify-content:space-between;background:#f5f7ef;border:1px solid #e5eadf;border-radius:9px;padding:7px 11px;margin:5px 0;font-size:13px}
+.root-selected-row small{display:block;color:#8a9585;margin-top:3px;font-size:11px}
+.root-selected-row button{border:0;background:#e8ede1;color:#657962;width:30px;height:30px;border-radius:8px;flex:none;font-size:20px}
+.root-search-results{max-height:215px;overflow:auto}
+.root-selected-words{max-height:230px;overflow:auto}
+.root-related-links{display:flex;flex-direction:column;gap:5px;margin:10px 0 0}
+.root-detail-link{font-size:12px;border:0;background:none;padding:5px 0;color:#5d7656;text-align:left;text-decoration:underline;text-underline-offset:3px}
+.root-section{border-top:1px solid #e4e8db;padding-top:14px}
+@media(max-width:370px){.root-manage-actions{flex-direction:column}.root-manage-actions button{padding:5px 10px}}
+
+/* v3.12.1 Root UI */
+.root-v312-fullscreen{height:100dvh;max-height:100dvh;border-radius:0;width:min(100%,640px);padding-top:env(safe-area-inset-top,0px)}
+.root-v312-action{display:flex;justify-content:flex-end;margin-bottom:16px}
+.root-v312-card{padding:17px;background:#fffdf8;border:1px solid #e6e8dd;border-radius:17px;margin-bottom:12px}
+.root-v312-heading{display:flex;justify-content:space-between;gap:12px}
+.root-v312-heading h3,.root-v312-detail h3{font:32px Georgia,serif;margin:0 0 4px;color:#354a36}
+.root-v312-heading strong,.root-v312-detail strong{display:block;font-weight:500;color:#3a4d39}
+.root-v312-heading small,.root-v312-detail small{display:block;color:#899587;font-size:12px;margin-top:3px}
+.root-v312-chips{display:flex;flex-wrap:wrap;gap:7px;margin:18px 0}
+.root-v312-chips span{border:1px solid #e8e9df;border-radius:9px;background:#f3f3ec;padding:7px 9px;font-size:12px}
+.root-v312-foot{display:flex;align-items:center;justify-content:space-between;border-top:1px solid #e9ebe1;padding-top:10px}
+.root-v312-foot small{color:#8d978b}
+.root-v312-foot button,.root-v312-delete{border:0;background:none;color:#5f785b;padding:7px 0;font-size:12px}
+.root-v312-detail{padding:15px 0 22px}
+.root-v312-counter{font-size:13px;padding-bottom:12px;color:#7a8974}
+.root-v312-word{display:flex;justify-content:space-between;width:100%;text-align:left;border:0;background:#fffdf8;border-bottom:1px solid #e8eae0;padding:13px 8px;color:#667d63}
+.root-v312-word b{font:19px Georgia,serif;color:#3d503a;display:block}
+.root-v312-word small{display:block;margin-top:4px;font-size:12px;color:#8b9689}
+.root-v312-edit-head{display:flex;justify-content:space-between;align-items:center;margin:16px 0 12px}
+.root-v312-linked{display:flex;justify-content:space-between;align-items:center;padding:10px;border-bottom:1px solid #e9ece5}
+.root-v312-linked b{display:block;font:17px Georgia,serif}.root-v312-linked small{display:block;color:#839183;font-size:11px}
+.root-v312-linked button{border:0;border-radius:8px;background:#f3f2e9;color:#a1685a;padding:6px 10px}
+.root-v312-search-item{display:flex;gap:12px;align-items:center;padding:12px 4px;border-bottom:1px solid #e9ece3}
+.root-v312-search-item input{width:18px;height:18px;accent-color:#63785b}
+.root-v312-search-item b{display:block;font:18px Georgia,serif}.root-v312-search-item small{display:block;color:#869487;font-size:12px}
+.root-v312-search-item em{margin-left:auto;color:#91a18f;font-style:normal;font-size:11px}
+
+/* Wordbook global continuous search results (2026-12-02). Normal 10-item paging unchanged. */
+body.wordbook-search-mode .word-list{display:block;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;touch-action:pan-y;-webkit-overflow-scrolling:touch;scrollbar-width:thin}
+body.wordbook-search-mode .word-list .search-result-wrap{min-height:66px}
+body.wordbook-search-mode .word-list .search-result-wrap .word-row{min-height:66px;height:auto;padding-top:11px;padding-bottom:11px}
+body.wordbook-search-mode .word-list .blank-state{min-height:180px}
+body.wordbook-search-mode .book-footer,body.wordbook-search-mode #sort-btn,body.wordbook-search-mode #read-page-btn{display:none}
+body.wordbook-search-mode .active-filter{max-width:min(330px,82vw)}
+#modal-layer #search-quick-results{max-height:min(48dvh,440px);overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;padding-right:3px}

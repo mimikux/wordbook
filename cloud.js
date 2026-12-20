@@ -12,7 +12,7 @@
   const form = document.getElementById('auth-form');
   const submit = document.getElementById('auth-submit');
   const safeClone = x => JSON.parse(JSON.stringify(x));
-  const initial = () => ({version:2, words:[], tags:[], tagOrders:{}, deletedKeys:[], settings:{sort:'az',pos:'',tag:'',search:''}, translatorUrl:'', appliedDatasets:[]});
+  const initial = () => ({version:2, words:[], roots:[], tags:[], tagOrders:{}, deletedKeys:[], settings:{sort:'az',pos:'',tag:'',root:'',search:''}, translatorUrl:'', appliedDatasets:[]});
   const normalized = x => String(x||'').trim().toLocaleLowerCase('en-US').replace(/\s+/g,' ');
   let sb=null, uid='', email='', syncing=false, dirty=false, authorized=false, pending=null, baseline=initial();
   let debounce=0, loginEpoch=0, lastUser='', refreshing=false, currentStatus='登入中…';
@@ -110,6 +110,7 @@
     const x=data&&typeof data==='object'?data:initial();
     return {...initial(),...x,
       words:Array.isArray(x.words)?x.words:[],
+      roots:Array.isArray(x.roots)?x.roots:[],
       tags:Array.isArray(x.tags)?x.tags:[],
       tagOrders:x.tagOrders&&typeof x.tagOrders==='object'&&!Array.isArray(x.tagOrders)?x.tagOrders:{},
       deletedKeys:Array.isArray(x.deletedKeys)?x.deletedKeys:[],
@@ -136,7 +137,7 @@
     const {data:settings,error}=await sb.from('wordbook_settings').select('payload').eq('owner_id',uid).maybeSingle();
     if(error)throw error;
     const payload=settings?.payload||{};
-    return normalizedState({words,tags:payload.tags||[],tagOrders:payload.tagOrders||{},deletedKeys:payload.deletedKeys||[],
+    return normalizedState({words,roots:payload.roots||[],tags:payload.tags||[],tagOrders:payload.tagOrders||{},deletedKeys:payload.deletedKeys||[],
       settings:payload.settings||initial().settings,translatorUrl:payload.translatorUrl||''});
   }
   const wordChanges=policy.wordChanges;
@@ -260,7 +261,30 @@
   async function syncNow(){
     if(!authorized||!uid||syncing)return;
     if(offlineUnlocked){setStatus('連線恢復中 · 正在確認登入權限');return;}
-    if(conflictBlocked.length){setStatus('同步衝突 · 本機資料已保留');return;}
+    if(conflictBlocked.length){
+      // The cloud may have been reconciled elsewhere. Recheck before refusing a retry.
+      if(!online()){setStatus('離線保存 · 待同步');return;}
+      setStatus('重新核對同步衝突中…');
+      try{
+        const remote=await fetchRemote();
+        guardRemoteCount(remote,baseline);
+        const local=normalizedState(pending||bridge.getState());
+        const remaining=detectConflicts(baseline,remote,local);
+        if(remaining.length){
+          conflictBlocked=remaining;
+          setStatus('同步衝突 · 本機資料已保留');
+          await cacheWrite(recordForCache(local,baseline,true));
+          bridge.notify(conflictMessage(remaining),12000);
+          return;
+        }
+        conflictBlocked=[];
+        // Below, normal sync re-reads the cloud and uses CAS before changes.
+      }catch(err){
+        setStatus('同步核對失敗 · 本機資料已保留');
+        console.warn('Wordbook conflict recheck failed safely',err);
+        return;
+      }
+    }
     if(!online()){setStatus('離線保存 · 待同步');return;}
     syncing=true;
     const revision=localRevision;
@@ -307,7 +331,7 @@
         if(error)throw error;
         if(!data||data.length!==1)throw new Error('刪除目標已被其他裝置更新，停止刪除');
       }
-      const payload=x=>({tags:x.tags,tagOrders:x.tagOrders||{},deletedKeys:x.deletedKeys||[],
+      const payload=x=>({tags:x.tags,roots:x.roots||[],tagOrders:x.tagOrders||{},deletedKeys:x.deletedKeys||[],
         settings:{...x.settings,search:''},translatorUrl:x.translatorUrl});
       if(!policy.same(payload(remote),payload(merged))){
         const {error}=await sb.from('wordbook_settings').upsert({owner_id:uid,
@@ -350,6 +374,7 @@
       if(!dirty&&!syncing&&!bridge.isSheetOpen?.()){
         const current=normalizedState(bridge.getState());
         const changed=!policy.same(remote.words,current.words)||
+          !policy.same(remote.roots,current.roots)||
           !policy.same(remote.tags,current.tags)||!policy.same(remote.settings,current.settings)||
           !policy.same(remote.tagOrders,current.tagOrders)||!policy.same(remote.deletedKeys,current.deletedKeys);
         baseline=safeClone(remote);
