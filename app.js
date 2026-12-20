@@ -93,7 +93,28 @@
   const timeNow=()=>new Date().toISOString();
   const escapeHeader=x=>String(x??'').replace(/[\r\n]+/g,' ').slice(0,160);
 
-  function blankState(){return {version:2,words:[],tags:['日常','閱讀','工作','考試'],tagOrders:{},settings:{sort:'new',tag:'',pos:'',search:''},appliedDatasets:[],deletedKeys:[],translatorUrl:''};}
+  // Root groups are private curated links between existing words; never infer
+  // etymological relationships by suffix or by matching letter substrings.
+  function normalizeRoots(raw){
+    if(!Array.isArray(raw))return [];
+    const ids=new Set(),names=new Set(),out=[];
+    for(const item of raw){
+      if(!item||typeof item!=='object')continue;
+      const name=clean(item.name||item.root).slice(0,64),key=norm(name);
+      if(!key||names.has(key))continue;
+      let id=clean(item.id).slice(0,200);
+      if(!id||ids.has(id))id=uuid();
+      names.add(key);ids.add(id);
+      out.push({id,name,variants:clean(item.variants).slice(0,150),meaning:clean(item.meaning).slice(0,250),
+        note:clean(item.note).slice(0,1000),wordIds:[...new Set((Array.isArray(item.wordIds)?item.wordIds:[])
+          .filter(v=>typeof v==='string'&&v.length>0&&v.length<=200))]});
+    }
+    return out;
+  }
+  function blankState(){return {version:2,words:[],roots:[],tags:['日常','閱讀','工作','考試'],tagOrders:{},settings:{sort:'new',tag:'',pos:'',root:'',search:''},appliedDatasets:[],deletedKeys:[],translatorUrl:''};}
+  const rootsForWord=id=>state.roots.filter(r=>r.wordIds.includes(String(id)));
+  const rootWords=root=>state.words.filter(w=>root?.wordIds.includes(String(w.id)));
+
   function fixWord(w){
     return {id:String(w.id||uuid()),en:clean(w.en),zh:toTraditionalZh(w.zh,w.en),note:String(w.note??w.notes??''),
       pos:posString(w.pos),posDetails:String(w.posDetails??w.posOriginal??w.pos??''),
@@ -460,11 +481,22 @@
     // Overrides are used only to calculate a word's position in the
     // complete notebook. The current tag/search filters remain untouched.
     const query=overrides.search===undefined?state.settings.search:overrides.search;
-    const tag=overrides.tag===undefined?state.settings.tag:overrides.tag;
-    const pos=overrides.pos===undefined?state.settings.pos:overrides.pos;
     const q=norm(query);
-    const list=state.words.filter(w=>hasPosGroup(w,pos) && (!tag || w.tags.includes(tag)) && (!q || norm(w.en).includes(q)||norm(w.zh).includes(q)||norm(w.note).includes(q)));
+    // Global search intentionally ignores the current tag, POS, and root filters.
+    const tag=q?'':(overrides.tag===undefined?state.settings.tag:overrides.tag);
+    const pos=q?'':(overrides.pos===undefined?state.settings.pos:overrides.pos);
+    const rootId=q?'':(overrides.root===undefined?state.settings.root:overrides.root);
+    const root=rootId?state.roots.find(r=>r.id===rootId):null;
+    const allowed=root?new Set(root.wordIds):null;
+    const list=state.words.filter(w=>(!rootId||(allowed?.has(w.id)??false)) && hasPosGroup(w,pos) && (!tag || w.tags.includes(tag)) && (!q || norm(w.en).includes(q)||norm(w.zh).includes(q)||norm(w.note).includes(q)));
+
     const cmp=(a,b)=>a.en.localeCompare(b.en,'en',{sensitivity:'base',numeric:true});
+    if(q){
+      // Exact English/Chinese matches first; then English, Chinese, note matches.
+      const score=w=>norm(w.en)===q||norm(w.zh)===q?0:norm(w.en).includes(q)?1:norm(w.zh).includes(q)?2:3;
+      list.sort((a,b)=>score(a)-score(b)||cmp(a,b));
+      return list;
+    }
     const config=tag&&state.tagOrders?.[tag]?.enabled===true?state.tagOrders[tag]:null;
     if(config){
       const index=new Map((config.order||[]).map((id,i)=>[String(id),i]));
@@ -483,7 +515,7 @@
     return list;
   }
   function fullBookPages(){
-    return new Map(sortedWords({search:'',tag:'',pos:''}).map((w,i)=>[w.id,Math.floor(i/PAGE_SIZE)+1]));
+    return new Map(sortedWords({search:'',tag:'',pos:'',root:''}).map((w,i)=>[w.id,Math.floor(i/PAGE_SIZE)+1]));
   }
   function clearSearchAndRestore(){
     if(!state.settings.search)return;
@@ -494,13 +526,14 @@
     render();
   }
   function jumpToWordInBook(id){
-    const all=sortedWords({search:'',tag:'',pos:''});
+    const all=sortedWords({search:'',tag:'',pos:'',root:''});
     const at=all.findIndex(w=>w.id===id);
     if(at<0){toast('這個單字已不存在，請重新搜尋');return false;}
-    const hadFilters=!!(state.settings.tag||state.settings.pos);
+    const hadFilters=!!(state.settings.tag||state.settings.pos||state.settings.root);
     state.settings.search='';
     state.settings.tag='';
     state.settings.pos='';
+    state.settings.root='';
     searchOriginPage=null;
     highlightedWordId=id;
     const targetPage=Math.floor(at/PAGE_SIZE);
@@ -512,10 +545,11 @@
     return true;
   }
   function render(direction=''){
-    const pageSize=pageSizeForView(),list=sortedWords(),pages=Math.max(1,Math.ceil(list.length/pageSize));
-    currentPage=Math.max(0,Math.min(currentPage,pages-1));
+    const searching=!!norm(state.settings.search);
+    const pageSize=pageSizeForView(),list=sortedWords(),pages=searching?1:Math.max(1,Math.ceil(list.length/pageSize));
+    currentPage=searching?0:Math.max(0,Math.min(currentPage,pages-1));
     if(window.WordbookCloud?.isReady&&!state.settings.search)rememberPage();
-    const offset=currentPage*pageSize,slice=list.slice(offset,offset+pageSize);
+    const offset=searching?0:currentPage*pageSize,slice=searching?list:list.slice(offset,offset+pageSize);
     // Reading is bound to exactly the visible words, not the next page after
     // a swipe, a search, or a change in sort/filter order.
     if(pageSpeech.active&&pageSpeech.signature!==pageSignature(slice))stopPageSpeech();
@@ -523,7 +557,7 @@
     let html='';
     if(!list.length){
       html=`<div class="blank-state"><strong>${state.words.length?'找不到符合的單字':'開始寫下第一個單字'}</strong><small>${state.words.length?'試試不同的搜尋、詞性或標籤':'按右上方 ＋ 新增英文單字'}</small></div>`;
-    }else for(let i=0;i<pageSize;i++){
+    }else for(let i=0;i<(searching?slice.length:pageSize);i++){
       const w=slice[i];
       if(!w){
         html+=`<div class="word-row word-empty"><span class="line-no">${String(offset+i+1).padStart(2,'0')}</span></div>`;
@@ -536,31 +570,38 @@
         ?`<div class="search-result-wrap">${item}<button class="search-result-goto" data-goto-word="${esc(w.id)}" type="button" aria-label="前往 ${esc(w.en)} 在完整單字本第 ${sourcePage} 頁">原頁 ${sourcePage} ↗</button></div>`
         :item;
     }
-    $('#word-list').style.gridTemplateRows='repeat('+pageSize+',minmax(0,1fr))';
-    $('#word-list').innerHTML=html;
-    $('#read-page-btn').disabled=!slice.length;
+    const wordList=$('#word-list');
+    const oldSearchScroll=searching&&wordList.dataset.searchQuery===state.settings.search?wordList.scrollTop:0;
+    document.body.classList.toggle('wordbook-search-mode',searching);
+    wordList.classList.toggle('search-results-scroll',searching);
+    wordList.style.gridTemplateRows=searching?'none':'repeat('+pageSize+',minmax(0,1fr))';
+    wordList.dataset.searchQuery=searching?state.settings.search:'';
+    wordList.innerHTML=html;
+    if(searching)wordList.scrollTop=oldSearchScroll;
+    $('#read-page-btn').disabled=searching||!slice.length;
     updateSpeechButton();
     highlightSpeakingWord();
     $('#sort-label').textContent=activeTagOrder()?'標籤內 · 自訂順序':(SORTS.find(x=>x[0]===state.settings.sort)?.[1]||SORTS[0][1]);
     $('#total-label').textContent=`我的英文單字本 · ${state.words.length} 個單字`;
-    $('#page-current').textContent=String(currentPage+1).padStart(2,'0');
-    $('#page-total').textContent=String(pages).padStart(2,'0');
-    $('#paper-caption').textContent=slice.length?`${String(offset+1).padStart(2,'0')} — ${String(offset+slice.length).padStart(2,'0')}`:'—';
-    $('#page-range').textContent=state.settings.search?'搜尋結果 · 點頁碼跳頁':'點頁碼快速跳頁';
-    $('#prev-btn').disabled=currentPage===0;$('#next-btn').disabled=currentPage>=pages-1;
+    $('#page-current').textContent=searching?String(list.length):String(currentPage+1).padStart(2,'0');
+    $('#page-total').textContent=searching?'':String(pages).padStart(2,'0');
+    $('#paper-caption').textContent=searching?`找到 ${list.length} 筆`:(slice.length?`${String(offset+1).padStart(2,'0')} — ${String(offset+slice.length).padStart(2,'0')}`:'—');
+    $('#page-range').textContent=searching?'':'點頁碼快速跳頁';
+    $('#prev-btn').disabled=searching||currentPage===0;$('#next-btn').disabled=searching||currentPage>=pages-1;
     const filter=$('#active-filter');
     const activeParts=[];
-    if(state.settings.pos)activeParts.push('詞性：'+(POS_GROUPS.find(([key])=>key===state.settings.pos)?.[1]||'其他'));
-    if(state.settings.tag)activeParts.push('# '+state.settings.tag);
-    if(state.settings.search)activeParts.push('搜尋：'+state.settings.search);
+    if(!searching&&state.settings.pos)activeParts.push('詞性：'+(POS_GROUPS.find(([key])=>key===state.settings.pos)?.[1]||'其他'));
+    if(!searching&&state.settings.tag)activeParts.push('# '+state.settings.tag);
+    if(!searching&&state.settings.root)activeParts.push('Root：'+(state.roots.find(r=>r.id===state.settings.root)?.name||'已刪除'));
+    if(searching)activeParts.push('搜尋：'+state.settings.search+' · 找到 '+list.length+' 筆');
     filter.hidden=!activeParts.length;
     $('#active-filter-text').textContent=activeParts.join(' · ');
     $('#clear-search-btn').hidden=!state.settings.search;
     filter.title=activeParts.join(' · ');
     if(direction){const page=$('#paper-page');page.classList.remove('flip-next','flip-prev');void page.offsetWidth;page.classList.add(direction==='next'?'flip-next':'flip-prev');}
   }
-  function setPage(num){const next=Math.max(0,Math.min(Math.max(0,Math.ceil(sortedWords().length/pageSizeForView())-1),num));if(next===currentPage)return;const direction=next>currentPage?'next':'prev';highlightedWordId='';currentPage=next;render(direction);}
-  function pageJumpSheet(){
+  function setPage(num){if(norm(state.settings.search))return;const next=Math.max(0,Math.min(Math.max(0,Math.ceil(sortedWords().length/pageSizeForView())-1),num));if(next===currentPage)return;const direction=next>currentPage?'next':'prev';highlightedWordId='';currentPage=next;render(direction);}
+  function pageJumpSheet(){if(norm(state.settings.search))return;
     const pageSize=pageSizeForView(),pages=Math.max(1,Math.ceil(sortedWords().length/pageSize));
     const here=currentPage+1;
     const body=`<div class="field page-jump-number"><label for="jump-page-number">前往第幾頁</label><input id="jump-page-number" class="text-input" type="number" inputmode="numeric" min="1" max="${pages}" step="1" value="${here}" aria-label="目標頁數"></div>
@@ -582,7 +623,7 @@
   function openSheet(title,body,actions=[],opts={}){
     if(pageSpeech.active)stopPageSpeech();
     const layer=$('#modal-layer');activeSheet=title;layer.hidden=false;
-    layer.innerHTML=`<section class="sheet ${opts.tall?'tall':''}" role="dialog" aria-modal="true" aria-label="${esc(title)}"><header class="sheet-head"><h2>${esc(title)}</h2><button class="sheet-close" type="button" data-close aria-label="關閉">×</button></header><div class="sheet-content">${body}</div>${actions.length?`<div class="sheet-actions">${actions.map((a,i)=>`<button type="button" id="modal-action-${i}" class="btn ${a.kind||''}">${esc(a.text)}</button>`).join('')}</div>`:''}</section>`;
+    layer.innerHTML=`<section class="sheet ${opts.tall?'tall':''} ${opts.fullscreen?'root-v312-fullscreen':''}" role="dialog" aria-modal="true" aria-label="${esc(title)}"><header class="sheet-head"><h2>${esc(title)}</h2><button class="sheet-close" type="button" data-close aria-label="關閉">×</button></header><div class="sheet-content">${body}</div>${actions.length?`<div class="sheet-actions">${actions.map((a,i)=>`<button type="button" id="modal-action-${i}" class="btn ${a.kind||''}">${esc(a.text)}</button>`).join('')}</div>`:''}</section>`;
     actions.forEach((a,i)=>$(`#modal-action-${i}`,layer).onclick=a.action);
     $('[data-close]',layer).onclick=closeSheet;
     layer.onclick=e=>{if(e.target===layer)closeSheet();};
@@ -593,6 +634,10 @@
     if(id&&!word)return toast('找不到這個單字');
     const posSelect=POS.map(([key,label])=>`<label class="tag-chip pos-chip ${posItems(word?.pos).includes(key)?'checked':''}"><input type="checkbox" name="word-pos" value="${esc(key)}" ${posItems(word?.pos).includes(key)?'checked':''}>${esc(label)}</label>`).join('');
     const tags=state.tags.length?state.tags.map(t=>`<label class="tag-chip ${word?.tags.includes(t)?'checked':''}"><input type="checkbox" name="word-tag" value="${esc(t)}" ${word?.tags.includes(t)?'checked':''}>${esc(t)}</label>`).join(''):'<span class="helper-text">你可以在「更多 → 管理標籤」新增自訂分類。</span>';
+    const linkedRoots=word?rootsForWord(word.id):[];
+    const rootChips=state.roots.length?state.roots.map(r=>`<label class="tag-chip root-chip ${word?.id&&r.wordIds.includes(word.id)?'checked':''}"><input type="checkbox" name="word-root" value="${esc(r.id)}" ${word?.id&&r.wordIds.includes(word.id)?'checked':''}>${esc(r.name)}</label>`).join(''):'<span class="helper-text">尚無字根，請在「更多 → 管理字根 Root」建立。字根和一般標籤分開儲存。</span>';
+    const rootLinks=linkedRoots.map(r=>`<button type="button" class="root-detail-link" data-word-root="${esc(r.id)}">${esc(r.name)} · 查看關聯單字 ›</button>`).join('');
+
     const originals=word?.originals||[];
     // Source bytes remain unchanged in JSON; display old Simplified Chinese in
     // Traditional script so every translation seen in the notebook is zh-TW.
@@ -602,6 +647,7 @@
       <div class="field"><label for="word-note">進一步說明／解析</label><textarea id="word-note" class="text-area word-note" rows="1" maxlength="3500">${esc(word?.note||'')}</textarea></div>
       <div class="field"><div class="field-heading"><span class="field-label" style="margin:0">詞性</span></div><div class="tag-cloud pos-list">${posSelect}</div><div class="translation-hint" id="pos-status">${esc(word?.posSource==='dictionaryapi.dev'?'已由線上字典確認':word?.posSource==='manual'?'個人自訂詞性':'離線預填詞性，尚待線上字典校正')}</div></div>
       <div class="field"><div class="field-label">標籤</div><div class="tag-cloud">${tags}</div></div>
+      <div class="field root-section"><div class="field-heading"><span class="field-label" style="margin:0">字根 Root</span></div><div class="tag-cloud">${rootChips}</div>${rootLinks?`<div class="root-related-links">${rootLinks}</div>`:''}</div>
       ${originals.length?`<details class="source-variants"><summary>Google 原收藏紀錄（${originals.length} 筆）${originals.length>1?' · 含其他譯法':''}</summary><div class="original-list">${translations.map(t=>`<div>${esc(t)}</div>`).join('')}</div><p class="field-note">顯示已統一正體中文；原始 Google 收藏文字仍保留在備份中供核對，不會覆蓋你修改過的中文。</p></details>`:''}
       ${word?`<p class="helper-text">來源：${esc(word.source||'手動新增')} · 加入於 ${esc(new Date(word.createdAt).toLocaleDateString('zh-TW'))}</p>`:''}</form>${word?'<div class="footer-danger"><button type="button" id="word-delete" class="btn btn-danger">刪除此單字</button></div>':''}`;
     openSheet(word?'單字與說明':'新增單字',body,[{text:'取消',kind:'btn-ghost',action:closeSheet},{text:'儲存單字',kind:'btn-primary',action:()=>{
@@ -609,9 +655,16 @@
       if(!en||!zh)return toast('請填入英文及中文');
       if(state.words.some(w=>w.id!==id&&norm(w.en)===norm(en)))return toast('這個單字已存在，請直接搜尋並修改原本那一筆');
       const pos=posString($$('input[name="word-pos"]:checked').map(x=>x.value).join(',')),tags=$$('input[name="word-tag"]:checked').map(x=>x.value),now=timeNow();
+      const chosenRoots=new Set($$('input[name="word-root"]:checked').map(x=>x.value));
+      const wordId=word?.id||uuid();
       const posSource=posEdited?'manual':(lookupPosSource||(word?.posSource||''));
       if(word){Object.assign(word,{en,zh,note,pos,posSource,tags,updatedAt:now});}
-      else{state.words.push(fixWord({id:uuid(),en,zh,note,pos,posSource,tags,source:'手動新增',originals:[],createdAt:now,updatedAt:now}));currentPage=0;}
+      else{state.words.push(fixWord({id:wordId,en,zh,note,pos,posSource,tags,source:'手動新增',originals:[],createdAt:now,updatedAt:now}));currentPage=0;}
+      for(const root of state.roots){
+        const had=root.wordIds.includes(wordId),want=chosenRoots.has(root.id);
+        if(want&&!had)root.wordIds.push(wordId);
+        else if(!want&&had)root.wordIds=root.wordIds.filter(x=>x!==wordId);
+      }
       state.deletedKeys=state.deletedKeys.filter(k=>k!==norm(en));persist();closeSheet();render();toast(word?'已儲存修改':'已加入單字本');
     }}],{autofocus:word?'':'#word-en',tall:true});
     // Keep notes as one line by default, even when prefilled. The native
@@ -620,8 +673,11 @@
     if(word)$('#word-delete').onclick=()=>{
       if(!confirm(`確定刪除「${word.en}」？`))return;
       state.deletedKeys=[...new Set([...state.deletedKeys,norm(word.en)])];
-      state.words=state.words.filter(w=>w.id!==word.id);persist();closeSheet();render();toast('已刪除單字');
+      state.words=state.words.filter(w=>w.id!==word.id);
+      for(const root of state.roots)root.wordIds=root.wordIds.filter(x=>x!==word.id);
+      persist();closeSheet();render();toast('已刪除單字');
     };
+    $$('[data-word-root]',$('#modal-layer')).forEach(b=>b.onclick=()=>rootDetail(b.dataset.wordRoot));
     const enInput=$('#word-en'),zhInput=$('#word-zh'),status=$('#lookup-status'),open=$('#google-open'),posStatus=$('#pos-status');
     let posEdited=false,zhEdited=false,lookupPosSource=word?.posSource||'',autoTimer=0,lookupSerial=0,autoFilledZh='',autoFilledPos=[];
     const saveBtn=$('#modal-action-1');
@@ -767,12 +823,16 @@
       <p class="field-note">片語與未歸類詞性列入「其他」；同一單字有多個詞性時，可在不同詞性篩選中找到。</p>
       <div class="separator-label">標籤篩選</div>
       <div class="tag-cloud"><button class="tag-chip ${!state.settings.tag?'selected':''}" data-filter="" type="button">全部單字</button>${state.tags.map(t=>`<button class="tag-chip ${state.settings.tag===t?'selected':''}" data-filter="${esc(t)}" type="button">${esc(t)}</button>`).join('')}</div>
-      ${state.settings.tag?`<button type="button" id="selected-tag-order" class="subtle-link">調整「${esc(state.settings.tag)}」的標籤排序 ↗</button>`:''}`;
+      ${state.settings.tag?`<button type="button" id="selected-tag-order" class="subtle-link">調整「${esc(state.settings.tag)}」的標籤排序 ↗</button>`:''}
+      <div class="separator-label">字根 Root 篩選</div>
+      <div class="tag-cloud"><button class="tag-chip ${!state.settings.root?'selected':''}" data-root-filter="" type="button">全部字根</button>${state.roots.map(r=>`<button class="tag-chip ${state.settings.root===r.id?'selected':''}" data-root-filter="${esc(r.id)}" type="button">${esc(r.name)} <small>(${rootWords(r).length})</small></button>`).join('')}</div>
+      ${!state.roots.length?'<p class="field-note">尚未建立字根，可從「更多 → 管理字根 Root」新增。</p>':''}`;
     openSheet('排序與篩選',body,[{text:'完成',kind:'btn-primary',action:closeSheet}]);
     $('#modal-layer .sheet-content').scrollTop=scrollPosition;
     $$('[data-sort]',$('#modal-layer')).forEach(b=>b.onclick=()=>{state.settings.sort=b.dataset.sort;currentPage=0;persist();render();sortSheet();});
     $$('[data-pos-filter]',$('#modal-layer')).forEach(b=>b.onclick=()=>{state.settings.pos=b.dataset.posFilter;currentPage=0;persist();render();sortSheet();});
     $$('[data-filter]',$('#modal-layer')).forEach(b=>b.onclick=()=>{state.settings.tag=b.dataset.filter;currentPage=0;persist();render();sortSheet();});
+    $$('[data-root-filter]',$('#modal-layer')).forEach(b=>b.onclick=()=>{state.settings.root=b.dataset.rootFilter;currentPage=0;persist();render();sortSheet();});
     if($('#selected-tag-order'))$('#selected-tag-order').onclick=()=>tagOrderSheet(state.settings.tag);
   }
   function searchSheet(){
@@ -780,7 +840,7 @@
       <input id="search-text" type="search" class="text-input" value="${esc(state.settings.search||'')}" placeholder="例如 silver-tongued" autocomplete="off"></div>
       <div class="separator-label">快速前往完整單字本</div>
       <div id="search-quick-results" class="search-quick-results" aria-live="polite"></div>
-      <p class="field-note">點選下方的單字可直接跳到原始頁數；選「搜尋」則只顯示符合的結果。說明欄也會納入比對。</p>`;
+      <p class="field-note">點選結果即可開啟詞條；按「搜尋」可查看完整的可捲動清單。說明欄也會納入比對。</p>`;
     openSheet('搜尋單字',body,[
       {text:'清除搜尋',kind:'btn-ghost',action:()=>{closeSheet();clearSearchAndRestore();}},
       {text:'搜尋',kind:'btn-primary',action:()=>{
@@ -801,18 +861,21 @@
         suggestions.innerHTML='<p class="search-quick-empty">輸入英文或中文，即可顯示相符單字的原始頁碼。</p>';
         return;
       }
-      const matches=sortedWords({search:query,tag:'',pos:''});
+      const matches=sortedWords({search:query,tag:'',pos:'',root:''});
       if(!matches.length){
-        suggestions.innerHTML='<p class="search-quick-empty">找不到符合的單字</p>';
+        suggestions.innerHTML='<p class="search-quick-empty">找到 0 筆 · 沒有符合的單字</p>';
         return;
       }
-      const pages=fullBookPages();
-      const rows=matches.slice(0,8).map(w=>{
-        const page=pages.get(w.id)||1;
-        return `<button class="search-quick-item" type="button" data-quick-goto="${esc(w.id)}" aria-label="前往 ${esc(w.en)}，完整單字本第 ${page} 頁"><span class="search-quick-word"><strong>${esc(w.en)}</strong><small>${esc(w.zh)}</small></span><span class="search-quick-page">第 ${page} 頁 ↗</span></button>`;
+      const rows=matches.map(w=>{
+        return `<button class="search-quick-item" type="button" data-quick-open="${esc(w.id)}" aria-label="開啟 ${esc(w.en)} 詞條"><span class="search-quick-word"><strong>${esc(w.en)}</strong><small>${esc(w.zh)}</small></span><span class="search-quick-page">查看 ›</span></button>`;
       }).join('');
-      suggestions.innerHTML=`<div class="search-quick-count">符合 ${matches.length} 筆${matches.length>8?' · 顯示前 8 筆':''}</div>${rows}`;
-      $$('[data-quick-goto]',suggestions).forEach(button=>button.onclick=()=>jumpToWordInBook(button.dataset.quickGoto));
+      suggestions.innerHTML=`<div class="search-quick-count">找到 ${matches.length} 筆</div>${rows}`;
+      $$('[data-quick-open]',suggestions).forEach(button=>button.onclick=()=>{
+        if(query&&!state.settings.search)searchOriginPage=currentPage;
+        state.settings.search=query;currentPage=0;highlightedWordId='';
+        render();
+        wordEditor(button.dataset.quickOpen);
+      });
     };
     input.addEventListener('input',refreshSuggestions);
     input.onkeydown=e=>{if(e.key==='Enter'){$('#modal-action-1').click();}};
@@ -872,7 +935,7 @@
     const googleCount=state.words.reduce((sum,w)=>sum+(w.originals?.length||0),0);
     const noteCount=state.words.filter(w=>clean(w.note)).length;
     const body=`<div class="plain-note">目前 ${state.words.length} 個單字，其中保存 ${googleCount} 筆 Google 收藏紀錄、${noteCount} 個進階說明。登入後會同步到私人 Supabase；仍建議定期下載 JSON 備份。</div>
-      <div class="nav-menu"><button type="button" id="nav-account">帳號與同步 <span>›</span></button><button type="button" id="nav-pos">批次校正詞性 <span>›</span></button><button type="button" id="nav-google">Google 翻譯連線 <span>›</span></button><button type="button" id="nav-audio">HTTPS 語音測試 <span>›</span></button><button type="button" id="nav-import">新增 Google 收藏 CSV <span>›</span></button><button type="button" id="nav-notes">匯入 AI 說明資料包 <span>›</span></button><button type="button" id="nav-tags">管理自訂分類標籤 <span>›</span></button><button type="button" id="nav-export-csv">匯出單字與說明 CSV <span>↓</span></button><button type="button" id="nav-backups">雲端每日備份 <span>›</span></button><button type="button" id="nav-export-json">下載完整 JSON 備份 <span>↓</span></button><button type="button" id="nav-restore">合併／還原 Wordbook 備份 <span>›</span></button></div><p class="field-note">舊資料不會被自動覆寫；未來新增的 AI 截圖說明可用「匯入 AI 說明資料包」合併，不用重新安裝 App。</p>`;
+      <div class="nav-menu"><button type="button" id="nav-account">帳號與同步 <span>›</span></button><button type="button" id="nav-pos">批次校正詞性 <span>›</span></button><button type="button" id="nav-google">Google 翻譯連線 <span>›</span></button><button type="button" id="nav-audio">HTTPS 語音測試 <span>›</span></button><button type="button" id="nav-import">新增 Google 收藏 CSV <span>›</span></button><button type="button" id="nav-notes">匯入 AI 說明資料包 <span>›</span></button><button type="button" id="nav-roots">管理字根 Root <span>›</span></button><button type="button" id="nav-tags">管理自訂分類標籤 <span>›</span></button><button type="button" id="nav-export-csv">匯出單字與說明 CSV <span>↓</span></button><button type="button" id="nav-backups">雲端每日備份 <span>›</span></button><button type="button" id="nav-export-json">下載完整 JSON 備份 <span>↓</span></button><button type="button" id="nav-restore">合併／還原 Wordbook 備份 <span>›</span></button></div><p class="field-note">舊資料不會被自動覆寫；未來新增的 AI 截圖說明可用「匯入 AI 說明資料包」合併，不用重新安裝 App。</p>`;
     openSheet('更多功能',body);
     $('#nav-backups').onclick=async()=>{
       openSheet('雲端每日備份',`<div class="plain-note"><b>每天台灣時間 03:05</b> 自動備份 Wordbook 到私人 Supabase Storage。<p>Travel OS 仍於 03:00 獨立備份。Google Drive 雙重備份已啟用：先儲存至 Supabase 私人備份區，再複製至 Travel OS 原有 Google Drive 備份帳號；兩個 App 的檔名不同、排程獨立。</p></div><div id="wordbook-backup-list" class="plain-note">正在讀取備份紀錄…</div>`,[{text:'完成',kind:'btn-primary',action:closeSheet}]);
@@ -939,6 +1002,7 @@
     $('#nav-audio').onclick=()=>{window.open('./voice-test.html','_blank','noopener');};
     $('#nav-import').onclick=importCSVSheet;
     $('#nav-notes').onclick=importNotesSheet;
+    $('#nav-roots').onclick=rootManager;
     $('#nav-tags').onclick=tagManager;
     $('#nav-export-csv').onclick=exportCSV;
     $('#nav-export-json').onclick=exportJSON;
@@ -1052,6 +1116,49 @@
     list.addEventListener('pointercancel',reset);
     list.addEventListener('lostpointercapture',()=>{if(dragging)finish();else reset();});
     list.addEventListener('contextmenu',e=>{if(e.target.closest('.tag-drag-handle'))e.preventDefault();});
+  }
+  // Root groups stay separate from tags and morphological families.
+  function rootManager(){
+    const cards=state.roots.map(root=>{
+      const words=rootWords(root).sort((a,b)=>a.en.localeCompare(b.en,'en',{sensitivity:'base'}));
+      return `<div class="root-v312-card"><div class="root-v312-heading"><div><h3>${esc(root.name)}</h3><strong>${esc(root.meaning)}</strong><small>${esc(root.variants||'')}</small></div><button type="button" class="btn" data-root-edit="${esc(root.id)}">編輯</button></div><div class="root-v312-chips">${words.map(w=>`<span>${esc(w.en)}</span>`).join('')}</div><div class="root-v312-foot"><small>已關聯 ${words.length} 個單字</small><button type="button" data-root-view="${esc(root.id)}">篩選此字根 →</button></div></div>`;
+    }).join('');
+    openSheet('管理字根 Root',`<div class="root-v312-action"><button type="button" class="btn btn-primary" id="root-create">＋ 新增字根</button></div>${cards||'<p class="empty-inline">尚未建立字根</p>'}`,[{text:'完成',kind:'btn-primary',action:closeSheet}],{tall:true});
+    $('#root-create').onclick=()=>rootEditor();
+    $$('[data-root-view]',$('#modal-layer')).forEach(b=>b.onclick=()=>rootDetail(b.dataset.rootView));
+    $$('[data-root-edit]',$('#modal-layer')).forEach(b=>b.onclick=()=>rootEditor(b.dataset.rootEdit));
+  }
+  function rootDetail(id){
+    const root=state.roots.find(x=>x.id===id);if(!root)return rootManager();
+    const words=rootWords(root).sort((a,b)=>a.en.localeCompare(b.en,'en',{sensitivity:'base'}));
+    const content=`<div class="root-v312-detail"><h3>${esc(root.name)}</h3><strong>${esc(root.meaning)}</strong><small>${esc(root.variants||'')}</small></div><div class="root-v312-counter">關聯單字 · ${words.length}</div>${words.map(w=>`<button class="root-v312-word" data-root-goto="${esc(w.id)}"><span><b>${esc(w.en)}</b><small>${esc(w.zh)}</small></span><span>›</span></button>`).join('')||'<p class="empty-inline">尚無關聯單字</p>'}`;
+    openSheet('字根 · '+root.name,content,[{text:'← 返回字根管理',kind:'btn-ghost',action:rootManager},{text:'編輯字根',kind:'btn-primary',action:()=>rootEditor(id)}],{tall:true,fullscreen:true});
+    $$('[data-root-goto]',$('#modal-layer')).forEach(b=>b.onclick=()=>jumpToWordInBook(b.dataset.rootGoto));
+  }
+  function rootEditor(id='',working){
+    const root=id?state.roots.find(r=>r.id===id):null;
+    if(id&&!root)return toast('找不到字根');
+    const draft=working||{name:root?.name||'',meaning:root?.meaning||'',variants:root?.variants||'',note:root?.note||'',wordIds:[...(root?.wordIds||[])]};
+    const valid=new Map(state.words.map(w=>[w.id,w]));
+    const body=`<div class="field"><label>字根 Root</label><input id="root-name" class="text-input" maxlength="64" value="${esc(draft.name)}"></div><div class="field"><label>中文意義</label><input id="root-meaning" class="text-input" maxlength="250" value="${esc(draft.meaning)}"></div><div class="field"><label>變體／字源</label><input id="root-variants" class="text-input" maxlength="150" value="${esc(draft.variants)}"></div><div class="field"><label>補充說明（選填）</label><textarea class="text-area" id="root-note" rows="2">${esc(draft.note)}</textarea></div><div class="root-v312-edit-head"><b>已關聯單字（<span id="root-count"></span>）</b><button class="btn" id="root-search-open">＋ 加入關聯單字</button></div><div id="root-linked"></div>${root?'<button type="button" class="root-v312-delete" id="root-delete">刪除字根</button>':''}`;
+    openSheet(root?'編輯字根 · '+root.name:'新增字根 Root',body,[{text:'取消',kind:'btn-ghost',action:rootManager},{text:'儲存字根',kind:'btn-primary',action:()=>{
+      if(!draft.name.trim()||!draft.meaning.trim())return toast('請輸入字根及中文意義');
+      if(state.roots.some(r=>r.id!==id&&norm(r.name)===norm(draft.name)))return toast('字根已存在');
+      const payload={name:draft.name.trim(),meaning:draft.meaning.trim(),variants:draft.variants.trim(),note:draft.note.trim(),wordIds:[...new Set(draft.wordIds)].filter(x=>valid.has(x))};
+      if(root)Object.assign(root,payload);else state.roots.push({id:uuid(),...payload});
+      persist();render();rootManager();toast('字根已儲存');
+    }}],{tall:true});
+    for(const [sel,key] of [['#root-name','name'],['#root-meaning','meaning'],['#root-variants','variants'],['#root-note','note']])$(sel).oninput=e=>draft[key]=e.target.value;
+    function display(){const words=draft.wordIds.map(x=>valid.get(x)).filter(Boolean).sort((a,b)=>a.en.localeCompare(b.en,'en',{sensitivity:'base'}));$('#root-count').textContent=words.length;$('#root-linked').innerHTML=words.map(w=>`<div class="root-v312-linked"><span><b>${esc(w.en)}</b><small>${esc(w.zh)}</small></span><button data-remove-root-word="${esc(w.id)}">移除</button></div>`).join('')||'<p class="empty-inline">尚未關聯單字</p>';$$('[data-remove-root-word]',$('#root-linked')).forEach(b=>b.onclick=()=>{draft.wordIds=draft.wordIds.filter(x=>x!==b.dataset.removeRootWord);display();});}
+    display();$('#root-search-open').onclick=()=>rootSearchEditor(id,draft);
+    if(root)$('#root-delete').onclick=()=>{if(!confirm('確定刪除字根「'+root.name+'」？'))return;state.roots=state.roots.filter(r=>r.id!==id);persist();render();rootManager();};
+  }
+  function rootSearchEditor(id,draft){
+    const selected=new Set(), linked=new Set(draft.wordIds);
+    openSheet('加入關聯單字',`<div class="field"><input id="root-search" class="text-input" type="search" placeholder="搜尋英文或中文單字…" autocomplete="off"></div><div class="root-v312-search" id="root-results"></div>`,[{text:'返回',kind:'btn-ghost',action:()=>rootEditor(id,draft)},{text:'加入 0 個',kind:'btn-primary',action:()=>{draft.wordIds=[...new Set([...draft.wordIds,...selected])];rootEditor(id,draft)}}],{tall:true});
+    const field=$('#root-search'),results=$('#root-results'),save=$('#modal-action-1');
+    function render(){const q=norm(field.value);const matches=q?state.words.filter(w=>norm(w.en).includes(q)||norm(w.zh).includes(q)).slice(0,8):[];results.innerHTML=matches.map(w=>`<label class="root-v312-search-item"><input type="checkbox" data-word="${esc(w.id)}" ${linked.has(w.id)?'disabled':''} ${selected.has(w.id)?'checked':''}><span><b>${esc(w.en)}</b><small>${esc(w.zh)}</small></span>${linked.has(w.id)?'<em>已關聯</em>':''}</label>`).join('')||'<p class="empty-inline">'+(q?'沒有符合的單字':'搜尋英文或中文單字')+'</p>';$$('[data-word]',results).forEach(b=>b.onchange=()=>{if(b.checked)selected.add(b.dataset.word);else selected.delete(b.dataset.word);save.textContent='加入 '+selected.size+' 個';save.disabled=!selected.size;});save.disabled=!selected.size;}
+    field.oninput=render;render();field.focus();
   }
   function tagManager(){
     const content=`<div class="field"><label for="new-tag">新增分類名稱</label><div class="inline-actions"><input id="new-tag" class="text-input" maxlength="24" placeholder="例如：旅遊、商務、片語"><button id="tag-add" class="btn btn-primary" type="button">新增</button></div></div><div class="separator-label">目前分類</div>${state.tags.length?state.tags.map(t=>`<div class="tag-manage-row"><div><b>${esc(t)}</b> <small>· ${state.words.filter(w=>w.tags.includes(t)).length} 個單字${state.tagOrders?.[t]?.enabled?' · 自訂排序':''}</small></div><div class="tag-order-actions"><button class="tag-order-edit" type="button" data-order-tag="${esc(t)}">排序</button><button class="remove-mini" type="button" data-delete-tag="${esc(t)}">刪除</button></div></div>`).join(''):'<p class="empty-inline">沒有分類</p>'}<p class="field-note">刪除分類不會刪除單字。</p>`;
@@ -1167,8 +1274,8 @@
   const dateStamp=()=>new Date().toISOString().slice(0,10);
   function exportJSON(){downloadBlob(JSON.stringify({...state,exportedAt:timeNow(),appName:'Wordbook Cloud v3'},null,2),`wordbook-complete-backup-${dateStamp()}.json`,'application/json;charset=utf-8');toast('已下載完整 JSON 備份');}
   function exportCSV(){
-    const header=['英文','中文翻譯','說明','詞性','標籤','來源','Google原始收藏筆數','Google其他譯法','加入時間','詞性來源'];
-    const rows=state.words.map(w=>[w.en,w.zh,w.note,w.pos,w.tags.join('; '),w.source,w.originals.length,w.originals.map(r=>`${r.from?.startsWith('中文')?toTraditionalZh(r.originalSource,w.en):r.originalSource} → ${r.to?.startsWith('中文')?toTraditionalZh(r.originalTarget,w.en):r.originalTarget} (${r.from}→${r.to})`).join(' | '),w.createdAt,w.posSource]);
+    const header=['英文','中文翻譯','說明','詞性','標籤','字根 Root','來源','Google原始收藏筆數','Google其他譯法','加入時間','詞性來源'];
+    const rows=state.words.map(w=>[w.en,w.zh,w.note,w.pos,w.tags.join('; '),rootsForWord(w.id).map(r=>r.name).join('; '),w.source,w.originals.length,w.originals.map(r=>`${r.from?.startsWith('中文')?toTraditionalZh(r.originalSource,w.en):r.originalSource} → ${r.to?.startsWith('中文')?toTraditionalZh(r.originalTarget,w.en):r.originalTarget} (${r.from}→${r.to})`).join(' | '),w.createdAt,w.posSource]);
     downloadBlob('\uFEFF'+[header,...rows].map(r=>r.map(csvQuote).join(',')).join('\r\n'),`wordbook-with-notes-${dateStamp()}.csv`,'text/csv;charset=utf-8');toast('已下載單字與說明 CSV');
   }
   function restoreSheet(){
@@ -1185,6 +1292,7 @@
         if(mode==='merge'){
           if(!confirm(`要將備份中的 ${data.words.length} 個單字合併進目前的 ${state.words.length} 個單字嗎？已有詞條以你舊備份的中文為準，原本新加入的 AI 說明會保留。`))return;
           let added=0,merged=0;
+          const importedWordIds=new Map();
           const map=new Map(state.words.map(w=>[norm(w.en),w]));
           for(const raw of data.words){
             const incoming=fixWord(raw),key=norm(incoming.en);if(!key)continue;
@@ -1203,6 +1311,7 @@
               }
               merged++;
             }
+            if(typeof raw.id==='string')importedWordIds.set(raw.id,existing.id);
             state.deletedKeys=state.deletedKeys.filter(x=>x!==key);
           }
           // Preserve deletions from an older HTML download: newly seeded catalog
@@ -1214,12 +1323,21 @@
             state.words=state.words.filter(w=>!backupDeleted.has(norm(w.en)));
           }
           state.tags=[...new Set([...state.tags,...data.tags.map(String)])];
+          // A merged backup may use different word IDs: remap every root link
+          // to the matching current word before importing root memberships.
+          const liveIds=new Set(state.words.map(w=>w.id));
+          for(const oldRoot of normalizeRoots(data.roots)){
+            const mapped=oldRoot.wordIds.map(wid=>importedWordIds.get(wid)).filter(wid=>liveIds.has(wid));
+            const current=state.roots.find(r=>norm(r.name)===norm(oldRoot.name));
+            if(current){current.wordIds=[...new Set([...current.wordIds,...mapped])];}
+            else state.roots.push({...oldRoot,wordIds:[...new Set(mapped)]});
+          }
           state.tagOrders={...state.tagOrders,...normalizeTagOrders(data.tagOrders)};
           persist();currentPage=0;render();$('#backup-result').textContent=`合併完成：新增 ${added} 個單字，更新 ${merged} 個既有單字，保留 ${backupDeleted.size} 筆刪除紀錄；Google 收藏和說明保留。`;toast(`舊單字已合併：新增 ${added}、更新 ${merged}`);
         } else {
           if(!confirm(`確定用備份的 ${data.words.length} 個單字取代目前 ${state.words.length} 個單字？新匯入的 Google 收藏及說明會被移除。`))return;
           if(!confirm('再次確認：這是整本取代，請確認已備份目前 Wordbook。'))return;
-          state={...blankState(),...data,version:2,words:data.words.map(fixWord),tags:[...new Set(data.tags.map(String))],tagOrders:normalizeTagOrders(data.tagOrders||state.tagOrders),settings:{sort:normalizeSort(data.settings?.sort),tag:String(data.settings?.tag||''),pos:POS_GROUPS.some(([key])=>key===data.settings?.pos)?data.settings.pos:'',search:''},appliedDatasets:[CAT.version],deletedKeys:Array.isArray(data.deletedKeys)?data.deletedKeys:[],translatorUrl:String(data.translatorUrl||state.translatorUrl||'')};
+          state={...blankState(),...data,version:2,words:data.words.map(fixWord),roots:normalizeRoots(data.roots),tags:[...new Set(data.tags.map(String))],tagOrders:normalizeTagOrders(data.tagOrders||state.tagOrders),settings:{sort:normalizeSort(data.settings?.sort),tag:String(data.settings?.tag||''),pos:POS_GROUPS.some(([key])=>key===data.settings?.pos)?data.settings.pos:'',root:String(data.settings?.root||''),search:''},appliedDatasets:[CAT.version],deletedKeys:Array.isArray(data.deletedKeys)?data.deletedKeys:[],translatorUrl:String(data.translatorUrl||state.translatorUrl||'')};
           currentPage=0;persist();closeSheet();render();toast(`已取代並還原 ${state.words.length} 個單字`);
         }
       }catch(err){$('#backup-result').textContent=`備份匯入失敗：${err.message}`;toast('備份內容無法匯入');}
@@ -1234,10 +1352,11 @@
       const raw=data&&typeof data==='object'?data:blankState();
       state={...blankState(),...raw,version:2,
         words:Array.isArray(raw.words)?raw.words.filter(w=>w&&typeof w.en==='string').map(fixWord):[],
+        roots:normalizeRoots(raw.roots),
         tags:Array.isArray(raw.tags)?[...new Set(raw.tags.map(String))]:[],
         tagOrders:normalizeTagOrders(raw.tagOrders),
         deletedKeys:Array.isArray(raw.deletedKeys)?raw.deletedKeys.map(norm):[],
-        settings:{sort:normalizeSort(raw.settings?.sort),tag:String(raw.settings?.tag||''),pos:POS_GROUPS.some(([k])=>k===raw.settings?.pos)?raw.settings.pos:'',search:restorePageOnLogin?'':state.settings.search},
+        settings:{sort:normalizeSort(raw.settings?.sort),tag:String(raw.settings?.tag||''),pos:POS_GROUPS.some(([k])=>k===raw.settings?.pos)?raw.settings.pos:'',root:String(raw.settings?.root||''),search:restorePageOnLogin?'':state.settings.search},
         translatorUrl:String(raw.translatorUrl||'')};
       if(restorePageOnLogin){currentPage=readStoredPage();searchOriginPage=null;highlightedWordId='';restorePageOnLogin=false;}
       // Background cloud refresh preserves the currently visible page.
@@ -1268,5 +1387,5 @@
   // Service worker is registered by cloud.js only after config validation.
   render();
   // Safe read-only QA surface for automated verification, no user-data export beyond this page.
-  window.WordbookQA=Object.freeze({version:'2.1.9',toTraditionalZh,getCount:()=>state.words.length,rawGoogleCount:()=>state.words.reduce((s,w)=>s+w.originals.length,0),getWord:(en)=>{const w=state.words.find(x=>norm(x.en)===norm(en));return w?{en:w.en,zh:w.zh,note:w.note,pos:w.pos,posSource:w.posSource,originalCount:w.originals.length}:null;},parseGoogleCSV,parsePartOfSpeech:posItems,bulkPosSummary,sortValues:()=>sortedWords().slice(0,5).map(w=>w.en)});
+  window.WordbookQA=Object.freeze({version:'3.12.1-root',getRootCount:()=>state.roots.length,getRoots:()=>state.roots.map(r=>({name:r.name,meaning:r.meaning,words:rootWords(r).length})),normalizeRoots,toTraditionalZh,getCount:()=>state.words.length,rawGoogleCount:()=>state.words.reduce((s,w)=>s+w.originals.length,0),getWord:(en)=>{const w=state.words.find(x=>norm(x.en)===norm(en));return w?{en:w.en,zh:w.zh,note:w.note,pos:w.pos,posSource:w.posSource,originalCount:w.originals.length}:null;},parseGoogleCSV,parsePartOfSpeech:posItems,bulkPosSummary,sortValues:()=>sortedWords().slice(0,5).map(w=>w.en)});
 })();

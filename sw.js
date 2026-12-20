@@ -1,8 +1,8 @@
-/* Wordbook offline PWA shell v3.11. Never cache credentials, Supabase API
+/* Wordbook offline PWA shell v3.12. Never cache credentials, Supabase API
  * responses, private words, login codes, or Google Translate requests.
  * Private words live ONLY in per-user IndexedDB, cleared on explicit logout.
  */
-const CACHE = 'wordbook-public-shell-v3.11';
+const CACHE = 'wordbook-public-shell-v3.12.1';
 const PUBLIC_FILES = [
   './','./index.html','./styles.css','./app.js','./cloud.js','./sync-policy.js',
   './catalog.js','./audio-pack.js','./site-config.js',

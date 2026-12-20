@@ -10,6 +10,23 @@
   <link rel="apple-touch-icon" href="./icons/icon-192.png">
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="stylesheet" href="./styles.css">
+<style id="wordbook-cleanup-20261111">
+.swipe-hint, #page-range,
+#modal-layer .separator-label:has(+ #search-quick-results),
+#modal-layer #search-quick-results,
+#modal-layer #search-quick-results + .field-note {display:none!important}
+#modal-layer:has(#search-text:not(:placeholder-shown)) #search-quick-results{display:flex!important}
+</style>
+<style id="wordbook-note-autosize-20261112">
+#modal-layer textarea#word-note{
+  height:auto;
+  min-height:70px;
+  max-height:none;
+  overflow-y:hidden;
+  resize:none;
+  field-sizing:content;
+}
+</style>
 </head>
 <body>
   <section id="auth-gate" class="auth-gate" aria-live="polite">
@@ -55,5 +72,26 @@
   <script src="./sync-policy.js" defer></script>
   <script src="./cloud.js" defer></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.74.0" async onload="window.WordbookCloud?.bootOnline?.()"></script>
+<script id="wordbook-note-autosize-script-20261112">
+(() => {
+  const layer = document.getElementById('modal-layer');
+  if (!layer) return;
+  function fit(el) {
+    if (!el || el.id !== 'word-note') return;
+    el.style.height = 'auto';
+    el.style.height = Math.max(70, el.scrollHeight + 2) + 'px';
+  }
+  function scheduleFit() {
+    const el = layer.querySelector('#word-note');
+    if (el) requestAnimationFrame(() => { if (el.isConnected) fit(el); });
+  }
+  new MutationObserver(scheduleFit).observe(layer, { childList: true, subtree: true });
+  layer.addEventListener('input', (event) => {
+    if (event.target && event.target.id === 'word-note') fit(event.target);
+  });
+  window.addEventListener('resize', scheduleFit, { passive: true });
+  scheduleFit();
+})();
+</script>
 </body>
 </html>
