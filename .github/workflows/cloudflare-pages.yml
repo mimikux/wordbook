@@ -20,6 +20,7 @@ on:
       - 'assets/**'
       - 'scripts/stage-wordbook.py'
       - 'scripts/validate-wordbook.py'
+      - 'scripts/test-wordbook.js'
       - '.github/workflows/cloudflare-pages.yml'
   workflow_dispatch:
 
@@ -42,6 +43,8 @@ jobs:
           node-version: '22'
       - name: Stage only the 15 published assets, syntax and search/sync tests
         run: python3 scripts/stage-wordbook.py . dist
+      - name: Read-only search and sync regression tests
+        run: node scripts/test-wordbook.js
       - name: Verify Cloudflare deploy authorization is present
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
