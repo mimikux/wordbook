@@ -3,7 +3,9 @@
 import pathlib
 import shutil
 import sys
-from validate_wordbook import ASSETS, validate
+import runpy
+validation = runpy.run_path(str(pathlib.Path(__file__).with_name('validate-wordbook.py')))
+ASSETS, validate = validation['ASSETS'], validation['validate']
 
 source = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else ".").resolve()
 dest = pathlib.Path(sys.argv[2] if len(sys.argv) > 2 else "dist").resolve()
