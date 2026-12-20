@@ -2,7 +2,7 @@ name: Wordbook - Capture Live Production (Migration Only)
 
 on:
   push:
-    branches: [main]
+    branches: [migration-github-actions-20261220]
     paths:
       - '.github/workflows/capture-production.yml'
       - 'scripts/capture-production.py'
@@ -18,13 +18,12 @@ concurrency:
 
 jobs:
   capture:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/migration-github-actions-20261220'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: migration-github-actions-20261220
           persist-credentials: true
       - uses: actions/setup-node@v4
         with:
